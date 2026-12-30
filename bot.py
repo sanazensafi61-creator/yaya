@@ -2,7 +2,6 @@ import asyncio
 import json
 import logging
 import os
-import random
 import re
 import time
 import requests
@@ -29,9 +28,8 @@ WEB_BASE_URL = "https://rewards.naturalicecreams.in"
 LOYALTY_DOMAIN = "rewards.naturalicecreams.in"
 DEVICE_ID = "ccb726c1-e27a-485f-a764-a83912b8d822"
 
-# Next.js Server Action IDs
-NEXT_ACTION_INIT = "00fedc5343ae67308eccb67274cdb3581025906338"     # Start game -> returns session
-NEXT_ACTION_SUBMIT = "40c446939f8f8f7f1b839e861e9d4af703a1af6bb9"  # Submit score with session
+NEXT_ACTION_INIT = "00fedc5343ae67308eccb67274cdb3581025906338"
+NEXT_ACTION_SUBMIT = "40c446939f8f8f7f1b839e861e9d4af703a1af6bb9"
 
 ROUTER_STATE_TREE = (
     "%5B%22%22%2C%7B%22children%22%3A%5B%22(app)%22%2C%7B%22children%22%3A"
@@ -90,39 +88,19 @@ def admin_only(func):
 
 
 # ──────────────────────────────────────────────
-# Balanced & Legit Score Generator (100 < score < 110)
+# Constant Score Payload
 # ──────────────────────────────────────────────
 def generate_stats() -> dict:
-    """
-    Points: scoop=1, gold=2, coal=-1.5, serve=10.
-    Keeps serves low (3-4) and lets scoops/golds carry the score to 100-110
-    so the stat distribution looks like a real skilled playthrough.
-    """
-    while True:
-        serves = random.randint(3, 4)
-        coal_hits = random.randint(1, 4)
-        golds = random.randint(8, 16)
-
-        target_score = random.uniform(100.5, 109.5)
-        base = serves * 10 + golds * 2 - coal_hits * 1.5
-
-        scoops_needed = target_score - base
-        scoops = int(round(scoops_needed))
-
-        if not (20 <= scoops <= 55):
-            continue
-
-        actual_score = round(scoops + golds * 2 - coal_hits * 1.5 + serves * 10, 1)
-        if 100 < actual_score < 110:
-            return {
-                "score": actual_score,
-                "scoops": scoops,
-                "golds": golds,
-                "coal_hits": coal_hits,
-                "serves": serves,
-                "top_streak": random.randint(3, min(max(scoops // 4, 3), 8)),
-                "misses": random.randint(25, 45),
-            }
+    """Returns the fixed constant payload."""
+    return {
+        "score": 106,
+        "scoops": 27,
+        "golds": 0,
+        "coal_hits": 0,
+        "serves": 6,
+        "top_streak": 9,
+        "misses": 27,
+    }
 
 
 # ──────────────────────────────────────────────
@@ -256,7 +234,6 @@ def _play_game_request(token: str, action_id: str, payload: list) -> str:
 
 
 def start_game_session(token: str) -> str:
-    """Step 1: Get a new game session."""
     text = _play_game_request(token, NEXT_ACTION_INIT, [])
     combined = _parse_next_response(text)
     session = _find_key_recursive(combined, "session")
@@ -270,7 +247,6 @@ def start_game_session(token: str) -> str:
 
 
 def submit_score(token: str, session: str, stats: dict) -> dict:
-    """Step 2: Submit score after waiting the required play duration."""
     payload = [
         {
             "score": stats["score"],
@@ -288,12 +264,9 @@ def submit_score(token: str, session: str, stats: dict) -> dict:
 
 
 def run_single_round(token: str) -> dict:
-    """
-    Starts a session, waits 30.5–32.0 seconds (matching the 30s game timer),
-    generates natural stats, and submits the score.
-    """
+    """Starts a session, waits ~31s, then submits the constant payload."""
     session = start_game_session(token)
-    time.sleep(random.uniform(30.5, 32.0))
+    time.sleep(31.5)
     stats = generate_stats()
     submit_score(token, session, stats)
     return stats
@@ -334,13 +307,9 @@ def format_stats_card(stats: dict) -> str:
 
 
 # ──────────────────────────────────────────────
-# Fast Auto-Farm Loop (>20 rounds/hour)
+# Auto-Farm Loop
 # ──────────────────────────────────────────────
 async def auto_farm_loop(app: Application, chat_id: int):
-    """
-    Continuously runs rounds while auto_farm is True.
-    Each round waits ~31s + short cooldown (~35s total), yielding ~55-60 rounds/hour.
-    """
     data = app.bot_data
     while data.get("auto_farm", False):
         token = data.get("token")
@@ -384,7 +353,7 @@ async def auto_farm_loop(app: Application, chat_id: int):
                 )
                 break
 
-        cooldown = random.randint(2, 4)
+        cooldown = 3
         for _ in range(cooldown):
             if not data.get("auto_farm", False):
                 break
@@ -512,7 +481,7 @@ async def play_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     msg = await update.message.reply_text(
-        "🎮 *Playing round...*\n⏳ Waiting ~31 seconds for valid play time...",
+        "🎮 *Playing round...*\n⏳ Waiting ~31 seconds...",
         parse_mode=ParseMode.MARKDOWN,
     )
     try:
@@ -567,7 +536,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.application.bot_data["rounds_done"] = 0
         await query.message.reply_text(
             "🚀 *Auto Farm Started!*\n"
-            "Each round waits ~31s (server-valid play time) and fires continuously.",
+            "Each round waits ~31s and submits the constant payload.",
             parse_mode=ParseMode.MARKDOWN,
         )
         asyncio.create_task(auto_farm_loop(context.application, chat_id))
