@@ -21,7 +21,6 @@ from telegram.ext import (
 # ──────────────────────────────────────────────
 # Configuration
 # ──────────────────────────────────────────────
-# Reads from Railway variable or falls back to hardcoded token
 BOT_TOKEN = os.environ.get("BOT_TOKEN") or "9265119387:AAGGwYsBg6EgP8Ncp8Vs2hXSEDYIgWcf6mA"
 ADMIN_ID = 1922522807
 
@@ -79,7 +78,11 @@ def admin_only(func):
                 )
             elif update.callback_query:
                 await update.callback_query.answer("Access Denied.", show_alert=True)
-            return ConversationHandler.END if func.__name__ in ("start", "receive_phone", "receive_otp") else None
+            return (
+                ConversationHandler.END
+                if func.__name__ in ("start", "receive_phone", "receive_otp")
+                else None
+            )
         return await func(update, context)
 
     wrapper.__name__ = func.__name__
@@ -87,31 +90,38 @@ def admin_only(func):
 
 
 # ──────────────────────────────────────────────
-# Realistic Score Generator (100 < score < 110)
+# Balanced & Legit Score Generator (100 < score < 110)
 # ──────────────────────────────────────────────
 def generate_stats() -> dict:
     """
     Points: scoop=1, gold=2, coal=-1.5, serve=10.
-    Keeps scoops close to serves (natural ratio) so server anti-cheat
-    accepts the score as plausible.
+    Keeps serves low (3-4) and lets scoops/golds carry the score to 100-110
+    so the stat distribution looks like a real skilled playthrough.
     """
     while True:
-        serves = random.randint(7, 9)
-        scoops = serves + random.randint(1, 6)  # natural scoop-to-serve ratio
-        golds = random.randint(1, 4)
-        coal_hits = random.randint(0, 3)
+        serves = random.randint(3, 4)
+        coal_hits = random.randint(1, 4)
+        golds = random.randint(8, 16)
 
-        score = round(scoops + golds * 2 - coal_hits * 1.5 + serves * 10, 1)
+        target_score = random.uniform(100.5, 109.5)
+        base = serves * 10 + golds * 2 - coal_hits * 1.5
 
-        if 100 < score < 110:
+        scoops_needed = target_score - base
+        scoops = int(round(scoops_needed))
+
+        if not (20 <= scoops <= 55):
+            continue
+
+        actual_score = round(scoops + golds * 2 - coal_hits * 1.5 + serves * 10, 1)
+        if 100 < actual_score < 110:
             return {
-                "score": score,
+                "score": actual_score,
                 "scoops": scoops,
                 "golds": golds,
                 "coal_hits": coal_hits,
                 "serves": serves,
-                "top_streak": random.randint(1, min(serves, 5)),
-                "misses": random.randint(20, 45),
+                "top_streak": random.randint(3, min(max(scoops // 4, 3), 8)),
+                "misses": random.randint(25, 45),
             }
 
 
@@ -279,12 +289,11 @@ def submit_score(token: str, session: str, stats: dict) -> dict:
 
 def run_single_round(token: str) -> dict:
     """
-    Starts a session, waits 32–35 seconds (so server accepts the round as valid),
-    generates realistic stats, and submits the score.
+    Starts a session, waits 30.5–32.0 seconds (matching the 30s game timer),
+    generates natural stats, and submits the score.
     """
     session = start_game_session(token)
-    wait_seconds = random.randint(32, 35)
-    time.sleep(wait_seconds)
+    time.sleep(random.uniform(30.5, 32.0))
     stats = generate_stats()
     submit_score(token, session, stats)
     return stats
@@ -329,8 +338,8 @@ def format_stats_card(stats: dict) -> str:
 # ──────────────────────────────────────────────
 async def auto_farm_loop(app: Application, chat_id: int):
     """
-    Runs continuously while auto_farm is True.
-    Each round takes ~33–35s + 2–4s cooldown, yielding ~55–60 rounds/hour.
+    Continuously runs rounds while auto_farm is True.
+    Each round waits ~31s + short cooldown (~35s total), yielding ~55-60 rounds/hour.
     """
     data = app.bot_data
     while data.get("auto_farm", False):
@@ -366,7 +375,6 @@ async def auto_farm_loop(app: Application, chat_id: int):
                 text=f"⚠️ *Auto Round Failed:* `{e}`",
                 parse_mode=ParseMode.MARKDOWN,
             )
-            # If anti-cheat limit hit, stop auto farm to avoid further restrictions
             if "implausible" in str(e).lower() or "tomorrow" in str(e).lower():
                 data["auto_farm"] = False
                 await app.bot.send_message(
@@ -504,7 +512,7 @@ async def play_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     msg = await update.message.reply_text(
-        "🎮 *Playing round...*\n⏳ Waiting 32–35 seconds for valid play time...",
+        "🎮 *Playing round...*\n⏳ Waiting ~31 seconds for valid play time...",
         parse_mode=ParseMode.MARKDOWN,
     )
     try:
@@ -542,7 +550,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
     elif query.data == "btn_play":
         await query.message.reply_text(
-            "🎮 *Playing round...*\n⏳ Waiting 32–35 seconds...",
+            "🎮 *Playing round...*\n⏳ Waiting ~31 seconds...",
             parse_mode=ParseMode.MARKDOWN,
         )
         try:
@@ -559,7 +567,7 @@ async def button_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.application.bot_data["rounds_done"] = 0
         await query.message.reply_text(
             "🚀 *Auto Farm Started!*\n"
-            "Each round waits 32–35s (server-valid play time) and fires continuously (~60 rounds/hour).",
+            "Each round waits ~31s (server-valid play time) and fires continuously.",
             parse_mode=ParseMode.MARKDOWN,
         )
         asyncio.create_task(auto_farm_loop(context.application, chat_id))
